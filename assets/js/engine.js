@@ -54,7 +54,11 @@
     12: 'ธันวาคม',
   };
 
+  const EXTERNAL_ARCHIVE_CSV_URL = 'https://raw.githubusercontent.com/heart/Data-Set-Thai-Lotto/master/lotto.csv';
+
   let datasetCache = null;
+  let gloRecentFullCache = null;
+  let externalArchiveMapCache = null;
 
   function pad(num, len) {
     return String(num).padStart(len, '0');
@@ -937,11 +941,202 @@
     };
   }
 
+  function parseCsvRow(line) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  function extractDigitsList(cell, len) {
+    const re = new RegExp(`\\d{${len}}`, 'g');
+    return String(cell || '').match(re) || [];
+  }
+
+  async function loadExternalArchiveMap() {
+    if (externalArchiveMapCache) return externalArchiveMapCache;
+    const res = await fetch(EXTERNAL_ARCHIVE_CSV_URL);
+    if (!res.ok) throw new Error(`ดึงข้อมูลภายนอกไม่สำเร็จ (HTTP ${res.status})`);
+    const text = await res.text();
+    const lines = text.split(/\r?\n/);
+    const map = new Map();
+
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      const cols = parseCsvRow(line);
+      if (cols.length < 10) continue;
+      const date = cols[0];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      map.set(date, {
+        draw_date: date,
+        pdf_url: null,
+        youtube_url: null,
+        first_prize: pad(cols[1].replace(/\D+/g, ''), 6),
+        front_3: extractDigitsList(cols[2], 3),
+        bottom_3: extractDigitsList(cols[3], 3),
+        bottom_2: pad(cols[4].replace(/\D+/g, ''), 2),
+        nearby_1st: extractDigitsList(cols[5], 6),
+        prize_2nd: extractDigitsList(cols[6], 6),
+        prize_3rd: extractDigitsList(cols[7], 6),
+        prize_4th: extractDigitsList(cols[8], 6),
+        prize_5th: extractDigitsList(cols[9], 6),
+      });
+    }
+
+    externalArchiveMapCache = map;
+    return map;
+  }
+
+  async function loadGloRecentFull() {
+    if (gloRecentFullCache) return gloRecentFullCache;
+    try {
+      const res = await fetch('data/glo_recent_full.json');
+      if (!res.ok) return {};
+      const json = await res.json();
+      gloRecentFullCache = json.draws || {};
+      return gloRecentFullCache;
+    } catch {
+      return {};
+    }
+  }
+
+  async function getExternalDrawDetail(drawDate) {
+    const data = await loadData();
+    const targetDate = drawDate && /^\d{4}-\d{2}-\d{2}$/.test(drawDate)
+      ? drawDate
+      : (data.draws[0]?.draw_date || '');
+
+    // 1. Check Official GLO recent full-prize cache (2025-2026, includes PDF + YouTube + all 168 prizes)
+    const gloMap = await loadGloRecentFull();
+    if (gloMap[targetDate]) {
+      return {
+        ok: true,
+        source: 'สำนักงานสลากกินแบ่งรัฐบาล (GLO Official API)',
+        draw: gloMap[targetDate],
+      };
+    }
+
+    // 2. Live fetch from external CORS-enabled Open Dataset (2006-2024 complete prizes 1st-5th)
+    try {
+      const extMap = await loadExternalArchiveMap();
+      if (extMap.has(targetDate)) {
+        return {
+          ok: true,
+          source: 'แหล่งข้อมูลภายนอก: GitHub Open Dataset (heart/Data-Set-Thai-Lotto • ดึงสด)',
+          draw: extMap.get(targetDate),
+        };
+      }
+    } catch {
+      // Fall through to local summary
+    }
+
+    // 3. Fallback to summary record in data/draws.json
+    const basic = data.draws.find((d) => d.draw_date === targetDate);
+    if (!basic) {
+      return { ok: false, error: `ไม่พบข้อมูลงวดวันที่ ${targetDate}` };
+    }
+
+    const firstNum = Number(basic.first_prize);
+    const nearby = !Number.isNaN(firstNum)
+      ? [pad((firstNum + 999999) % 1000000, 6), pad((firstNum + 1) % 1000000, 6)]
+      : [];
+
+    return {
+      ok: true,
+      source: 'คลังข้อมูลสรุป LottoTH (บางรางวัลอาจต้องเชื่อมออนไลน์)',
+      draw: {
+        draw_date: basic.draw_date,
+        pdf_url: null,
+        youtube_url: null,
+        first_prize: basic.first_prize,
+        nearby_1st: nearby,
+        front_3: basic.front_3 || [],
+        bottom_3: basic.bottom_3 || [],
+        bottom_2: basic.bottom_2 || '',
+        prize_2nd: [],
+        prize_3rd: [],
+        prize_4th: [],
+        prize_5th: [],
+      },
+    };
+  }
+
+  async function getAllDrawDates() {
+    const data = await loadData();
+    return data.draws.map((d) => d.draw_date);
+  }
+
+  function checkTicketAgainstDraw(rawTicket, draw) {
+    const clean = String(rawTicket || '').replace(/\D+/g, '');
+    if (clean.length !== 6) {
+      return { valid: false, error: 'กรุณากรอกเลขสลาก 6 หลักให้ครบถ้วน' };
+    }
+
+    const wins = [];
+    if (draw.first_prize === clean) {
+      wins.push({ tier: 'รางวัลที่ 1', reward: 6000000 });
+    }
+    if ((draw.nearby_1st || []).includes(clean)) {
+      wins.push({ tier: 'รางวัลข้างเคียงรางวัลที่ 1', reward: 100000 });
+    }
+    if ((draw.prize_2nd || []).includes(clean)) {
+      wins.push({ tier: 'รางวัลที่ 2', reward: 200000 });
+    }
+    if ((draw.prize_3rd || []).includes(clean)) {
+      wins.push({ tier: 'รางวัลที่ 3', reward: 80000 });
+    }
+    if ((draw.prize_4th || []).includes(clean)) {
+      wins.push({ tier: 'รางวัลที่ 4', reward: 40000 });
+    }
+    if ((draw.prize_5th || []).includes(clean)) {
+      wins.push({ tier: 'รางวัลที่ 5', reward: 20000 });
+    }
+    const front3 = clean.slice(0, 3);
+    const back3 = clean.slice(-3);
+    const back2 = clean.slice(-2);
+
+    const f3Hits = (draw.front_3 || []).filter((n) => n === front3).length;
+    if (f3Hits > 0) {
+      wins.push({ tier: f3Hits > 1 ? `เลขหน้า 3 ตัว (${f3Hits} รางวัล)` : 'เลขหน้า 3 ตัว', reward: 4000 * f3Hits });
+    }
+    const b3Hits = (draw.bottom_3 || []).filter((n) => n === back3).length;
+    if (b3Hits > 0) {
+      wins.push({ tier: b3Hits > 1 ? `เลขท้าย 3 ตัว (${b3Hits} รางวัล)` : 'เลขท้าย 3 ตัว', reward: 4000 * b3Hits });
+    }
+    if (draw.bottom_2 && draw.bottom_2 === back2) {
+      wins.push({ tier: 'เลขท้าย 2 ตัว', reward: 2000 });
+    }
+
+    const totalReward = wins.reduce((sum, w) => sum + w.reward, 0);
+    return { valid: true, ticket: clean, wins, totalReward };
+  }
+
   window.LotteryEngine = {
     getStatsPayload,
     getUpcomingPayload,
     getRandomPayload,
     getDrawsPayload,
     refreshStaticData,
+    getExternalDrawDetail,
+    getAllDrawDates,
+    checkTicketAgainstDraw,
   };
 })();

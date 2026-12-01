@@ -152,6 +152,12 @@
       search: '',
       yearsLoaded: false,
     },
+    extDraw: {
+      dates: [],
+      currentDate: '',
+      currentDraw: null,
+      checkedTicket: '',
+    },
     quickRandomNum: '',
     lastRandomNumbers: [],
     rollHistory: [],
@@ -260,8 +266,10 @@
     $('pageSubheading').textContent = meta.sub;
     $('heroKpisBlock').classList.toggle('hidden', !meta.showKpis);
 
-    // Hide shared filter bar on Randomizer OR when viewing the 20-year Archive sub-pane
-    const hideFilter = !meta.showFilterBar || (sectionId === 'statsSection' && state.statsPane === 'paneArchive');
+    // Hide shared filter bar on Randomizer OR when viewing Draw Detail / Archive sub-panes
+    const hideFilter =
+      !meta.showFilterBar ||
+      (sectionId === 'statsSection' && (state.statsPane === 'paneArchive' || state.statsPane === 'paneDrawDetail'));
     $('sharedFilterBar').classList.toggle('hidden', hideFilter);
     $('globalMatchModeGroup').classList.toggle('hidden', !meta.showMatchMode);
   }
@@ -286,6 +294,8 @@
       loadUpcoming();
     } else if (sectionId === 'statsSection' && state.statsPane === 'paneArchive') {
       loadHistory(state.history.page);
+    } else if (sectionId === 'statsSection' && state.statsPane === 'paneDrawDetail') {
+      loadExternalDrawDetail(state.extDraw.currentDate);
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -302,6 +312,8 @@
     updatePageContext('statsSection');
     if (paneId === 'paneArchive') {
       loadHistory(state.history.page);
+    } else if (paneId === 'paneDrawDetail') {
+      loadExternalDrawDetail(state.extDraw.currentDate);
     }
   }
 
@@ -342,6 +354,7 @@
               <strong>${d.bottom_3 && d.bottom_3.length ? escapeHtml(d.bottom_3.join(' ')) : '-'}</strong>
             </div>
           </div>
+          <button type="button" class="m-draw-action-btn" data-open-draw="${escapeHtml(d.draw_date)}">ดูครบทุกรางวัล (รางวัลที่ 1–5) →</button>
         </div>`
       )
       .join('');
@@ -1037,7 +1050,7 @@
 
       const tbody = $('historyTableBody');
       if (!json.draws.length) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">ไม่พบข้อมูลงวดรางวัล</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted)">ไม่พบข้อมูลงวดรางวัล</td></tr>';
       } else {
         tbody.innerHTML = json.draws
           .map(
@@ -1050,6 +1063,7 @@
             <td class="mono">${escapeHtml(d.top_3)}</td>
             <td class="mono">${d.front_3.length ? escapeHtml(d.front_3.join(', ')) : '<span class="muted-caption">-</span>'}</td>
             <td class="mono">${escapeHtml(d.bottom_3.join(', '))}</td>
+            <td><button type="button" class="btn-table-detail" data-open-draw="${escapeHtml(d.draw_date)}">ดูทุกรางวัล</button></td>
           </tr>`
           )
           .join('');
@@ -1063,6 +1077,210 @@
       $('btnNextPage').disabled = pg.page >= state.history.totalPages;
     } catch (err) {
       $('historyTableBody').innerHTML = `<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  // ==================== EXTERNAL PER-DRAW FULL PRIZES & TICKET CHECKER ====================
+  async function ensureExternalDatesLoaded() {
+    if (state.extDraw.dates.length) return state.extDraw.dates;
+    if (window.LotteryEngine && typeof window.LotteryEngine.getAllDrawDates === 'function') {
+      state.extDraw.dates = await window.LotteryEngine.getAllDrawDates();
+    }
+    const sel = $('extDrawSelect');
+    if (sel && state.extDraw.dates.length) {
+      sel.innerHTML = state.extDraw.dates
+        .map((dt) => `<option value="${dt}">งวด ${formatThaiDate(dt)}</option>`)
+        .join('');
+    }
+    return state.extDraw.dates;
+  }
+
+  async function fetchExternalDrawPayload(dateIso) {
+    if (!IS_STATIC_HOST) {
+      try {
+        const res = await fetch(`api/external_draw.php?date=${encodeURIComponent(dateIso || 'latest')}`);
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          const json = await res.json();
+          if (json.ok && json.draw) return json;
+        }
+      } catch {
+        // Fall through to browser external source fetcher
+      }
+    }
+    if (window.LotteryEngine && typeof window.LotteryEngine.getExternalDrawDetail === 'function') {
+      return window.LotteryEngine.getExternalDrawDetail(dateIso);
+    }
+    return { ok: false, error: 'ไม่สามารถดึงผลรางวัลจากแหล่งภายนอกได้' };
+  }
+
+  async function loadExternalDrawDetail(requestedDate = '') {
+    const bodyEl = $('extDrawBody');
+    const sourceEl = $('extDrawSource');
+    const dates = await ensureExternalDatesLoaded();
+
+    const targetDate = requestedDate || state.extDraw.currentDate || dates[0] || '';
+    state.extDraw.currentDate = targetDate;
+
+    const sel = $('extDrawSelect');
+    if (sel && targetDate) sel.value = targetDate;
+
+    const idx = dates.indexOf(targetDate);
+    $('btnExtPrevDraw').disabled = idx < 0 || idx >= dates.length - 1;
+    $('btnExtNextDraw').disabled = idx <= 0;
+
+    sourceEl.textContent = 'กำลังดึงข้อมูลครบทุกรางวัลจากแหล่งภายนอก...';
+    bodyEl.innerHTML = '<div class="bento-card empty-placeholder">กำลังดึงผลสลากกินแบ่งรัฐบาลครบทุกรางวัล...</div>';
+
+    try {
+      const json = await fetchExternalDrawPayload(targetDate);
+      if (!json.ok || !json.draw) {
+        throw new Error(json.error || 'ไม่พบข้อมูลผลรางวัลสำหรับงวดนี้');
+      }
+
+      state.extDraw.currentDraw = json.draw;
+      $('extDrawTitle').textContent = `ผลสลากกินแบ่งรัฐบาล งวดวันที่ ${formatThaiDate(json.draw.draw_date)}`;
+      sourceEl.textContent = `แหล่งข้อมูล: ${json.source || 'GLO Official API'}`;
+
+      const links = [];
+      if (json.draw.pdf_url) {
+        links.push(`<a href="${escapeHtml(json.draw.pdf_url)}" target="_blank" rel="noopener noreferrer" class="ext-link-pill">ใบตรวจสลาก PDF ↗</a>`);
+      }
+      if (json.draw.youtube_url) {
+        links.push(`<a href="${escapeHtml(json.draw.youtube_url)}" target="_blank" rel="noopener noreferrer" class="ext-link-pill">วิดีโอออกรางวัล ↗</a>`);
+      }
+      $('extOfficialLinks').innerHTML = links.join('');
+
+      renderExternalDrawPrizes(json.draw, state.extDraw.checkedTicket);
+      if (state.extDraw.checkedTicket) {
+        renderTicketCheckResult(state.extDraw.checkedTicket, json.draw);
+      } else {
+        $('ticketCheckResult').classList.add('hidden');
+      }
+    } catch (err) {
+      sourceEl.textContent = 'ดึงข้อมูลไม่สำเร็จ';
+      bodyEl.innerHTML = `<div class="bento-card inline-notice notice-err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderPrizeTierCard(title, rewardText, numbers, matchedTicket = '', collapsible = false, defaultOpen = false) {
+    if (!numbers || !numbers.length) return '';
+    const hasHit = matchedTicket && numbers.includes(matchedTicket);
+    const chipsHtml = numbers
+      .map((n) => `<span class="ext-prize-chip ${n === matchedTicket ? 'matched-ticket' : ''}">${escapeHtml(n)}</span>`)
+      .join('');
+
+    if (collapsible) {
+      return `
+        <details class="bento-card" ${defaultOpen || hasHit ? 'open' : ''}>
+          <summary class="acc-summary">
+            <span><strong>${escapeHtml(title)}</strong> <span class="muted-caption">(${numbers.length} รางวัล • ${escapeHtml(rewardText)})</span></span>
+            <svg class="ic acc-chevron"><use href="#ic-chevron" /></svg>
+          </summary>
+          <div class="ext-prize-grid" style="margin-top:12px">${chipsHtml}</div>
+        </details>`;
+    }
+
+    return `
+      <article class="bento-card">
+        <div class="card-top-row">
+          <div>
+            <h3 class="bento-title">${escapeHtml(title)}</h3>
+            <p class="muted-caption">${numbers.length} รางวัล • ${escapeHtml(rewardText)}</p>
+          </div>
+        </div>
+        <div class="ext-prize-grid">${chipsHtml}</div>
+      </article>`;
+  }
+
+  function renderExternalDrawPrizes(draw, matchedTicket = '') {
+    const t6 = matchedTicket && matchedTicket.length === 6 ? matchedTicket : '';
+    const f3 = t6 ? t6.slice(0, 3) : '';
+    const b3 = t6 ? t6.slice(-3) : '';
+    const b2 = t6 ? t6.slice(-2) : '';
+
+    const nearbyHtml = (draw.nearby_1st || [])
+      .map((n) => `<span class="dark-num-pill" style="${n === t6 ? 'outline:2px solid #fff;' : ''}">${escapeHtml(n)}</span>`)
+      .join('');
+
+    const front3Html = (draw.front_3 || []).length
+      ? draw.front_3.map((n) => `<span class="ext-running-num ${n === f3 ? 'matched-ticket' : ''}">${escapeHtml(n)}</span>`).join('')
+      : '<span class="muted-caption">ไม่มี (ก่อน 1 ก.ย. 2558)</span>';
+
+    const bottom3Html = (draw.bottom_3 || [])
+      .map((n) => `<span class="ext-running-num ${n === b3 ? 'matched-ticket' : ''}">${escapeHtml(n)}</span>`)
+      .join('');
+
+    const topSection = `
+      <div class="ext-top-grid">
+        <article class="bento-card ext-first-card">
+          <span class="ext-first-label">รางวัลที่ 1</span>
+          <strong class="ext-first-big mono">${escapeHtml(draw.first_prize || '------')}</strong>
+          <span class="ext-reward-tag">รางวัลละ 6,000,000 บาท</span>
+          ${nearbyHtml ? `
+            <div class="ext-nearby-row">
+              <span class="dark-sub">รางวัลข้างเคียงรางวัลที่ 1 (100,000 บาท)</span>
+              <div class="ext-nearby-nums">${nearbyHtml}</div>
+            </div>` : ''}
+        </article>
+
+        <article class="bento-card ext-running-card">
+          <div class="ext-running-box hl-gold">
+            <div class="ext-running-meta">
+              <strong>เลขท้าย 2 ตัว</strong>
+              <span>รางวัลละ 2,000 บาท</span>
+            </div>
+            <div class="ext-running-nums">
+              <span class="ext-running-num ${draw.bottom_2 === b2 ? 'matched-ticket' : ''}">${escapeHtml(draw.bottom_2 || '--')}</span>
+            </div>
+          </div>
+
+          <div class="ext-running-box">
+            <div class="ext-running-meta">
+              <strong>เลขหน้า 3 ตัว</strong>
+              <span>รางวัลละ 4,000 บาท</span>
+            </div>
+            <div class="ext-running-nums">${front3Html}</div>
+          </div>
+
+          <div class="ext-running-box">
+            <div class="ext-running-meta">
+              <strong>เลขท้าย 3 ตัว</strong>
+              <span>รางวัลละ 4,000 บาท</span>
+            </div>
+            <div class="ext-running-nums">${bottom3Html}</div>
+          </div>
+        </article>
+      </div>`;
+
+    const tiersHtml =
+      renderPrizeTierCard('รางวัลที่ 2', 'รางวัลละ 200,000 บาท', draw.prize_2nd, t6, false) +
+      renderPrizeTierCard('รางวัลที่ 3', 'รางวัลละ 80,000 บาท', draw.prize_3rd, t6, false) +
+      renderPrizeTierCard('รางวัลที่ 4', 'รางวัลละ 40,000 บาท', draw.prize_4th, t6, true, false) +
+      renderPrizeTierCard('รางวัลที่ 5', 'รางวัลละ 20,000 บาท', draw.prize_5th, t6, true, false);
+
+    $('extDrawBody').innerHTML = topSection + tiersHtml;
+  }
+
+  function renderTicketCheckResult(rawTicket, draw) {
+    const box = $('ticketCheckResult');
+    if (!window.LotteryEngine || typeof window.LotteryEngine.checkTicketAgainstDraw !== 'function') return;
+    const res = window.LotteryEngine.checkTicketAgainstDraw(rawTicket, draw);
+    box.classList.remove('hidden', 'is-win', 'is-miss');
+
+    if (!res.valid) {
+      box.classList.add('is-miss');
+      box.textContent = res.error;
+      return;
+    }
+
+    if (res.wins.length) {
+      box.classList.add('is-win');
+      const details = res.wins.map((w) => `${w.tier} (${w.reward.toLocaleString()} บาท)`).join(' + ');
+      box.innerHTML = `ยินดีด้วย! สลากหมายเลข <strong class="mono">${escapeHtml(res.ticket)}</strong> ถูกรางวัล: <strong>${escapeHtml(details)}</strong> • รวมเงินรางวัล <strong>${res.totalReward.toLocaleString()} บาท</strong>`;
+    } else {
+      box.classList.add('is-miss');
+      box.innerHTML = `สลากหมายเลข <strong class="mono">${escapeHtml(res.ticket)}</strong> ไม่ถูกรางวัลในงวดวันที่ ${formatThaiDate(draw.draw_date)}`;
     }
   }
 
@@ -1274,6 +1492,48 @@
       } catch (_) {
         alert(`ผลสุ่ม: ${text}`);
       }
+    });
+
+    // External Per-Draw Controls & Ticket Checker
+    $('extDrawSelect').addEventListener('change', (e) => {
+      loadExternalDrawDetail(e.target.value);
+    });
+
+    $('btnExtPrevDraw').addEventListener('click', () => {
+      const idx = state.extDraw.dates.indexOf(state.extDraw.currentDate);
+      if (idx >= 0 && idx < state.extDraw.dates.length - 1) {
+        loadExternalDrawDetail(state.extDraw.dates[idx + 1]);
+      }
+    });
+
+    $('btnExtNextDraw').addEventListener('click', () => {
+      const idx = state.extDraw.dates.indexOf(state.extDraw.currentDate);
+      if (idx > 0) {
+        loadExternalDrawDetail(state.extDraw.dates[idx - 1]);
+      }
+    });
+
+    $('ticketCheckForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = $('ticketCheckInput').value.replace(/\D+/g, '');
+      $('ticketCheckInput').value = val;
+      state.extDraw.checkedTicket = val;
+      if (state.extDraw.currentDraw) {
+        renderExternalDrawPrizes(state.extDraw.currentDraw, val);
+        renderTicketCheckResult(val, state.extDraw.currentDraw);
+      }
+    });
+
+    // Delegate "ดูทุกรางวัล" clicks from Archive table, Mobile cards, and Upcoming past table
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-open-draw]');
+      if (!btn) return;
+      const dateIso = btn.dataset.openDraw;
+      if (!dateIso) return;
+      state.extDraw.currentDate = dateIso;
+      state.extDraw.checkedTicket = '';
+      $('ticketCheckInput').value = '';
+      switchView('statsSection', 'paneDrawDetail');
     });
 
     // History Filters

@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,opsz,wght@0,17..18,400..700;1,17..18,400..700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="assets/css/style.css?v=2" />
+  <link rel="stylesheet" href="assets/css/style.css?v=3" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
-  <script src="assets/js/engine.js?v=2" defer></script>
-  <script src="assets/js/app.js?v=2" defer></script>
+  <script src="assets/js/engine.js?v=3" defer></script>
+  <script src="assets/js/app.js?v=3" defer></script>
 </head>
 <body>
   <!-- Reusable Minimalist SVG Icon Sprite (1.75px clean stroke) -->
@@ -791,9 +791,12 @@
     <!-- ==================== VIEW 4: สถิติ & ผลย้อนหลัง ==================== -->
     <section id="statsSection" class="view-section">
       <div class="mode-switch-bar">
-        <div class="mini-pill-switch large-switch" id="statsArchiveSwitch">
+        <div class="mini-pill-switch large-switch scroll-switch" id="statsArchiveSwitch">
           <button type="button" class="mini-sw active" data-pane="paneRankings">
             <svg class="ic ic-xs"><use href="#ic-chart" /></svg> อันดับสถิติตัวเลข
+          </button>
+          <button type="button" class="mini-sw" data-pane="paneDrawDetail">
+            <svg class="ic ic-xs"><use href="#ic-layers" /></svg> ผลแต่ละงวด (ครบทุกรางวัล)
           </button>
           <button type="button" class="mini-sw" data-pane="paneArchive">
             <svg class="ic ic-xs"><use href="#ic-calendar" /></svg> ค้นหาผลย้อนหลัง 20 ปี
@@ -832,6 +835,49 @@
         </div>
       </div>
 
+      <!-- Sub-pane B: External Full-Prize Per-Draw Results & Ticket Checker -->
+      <div id="paneDrawDetail" class="sub-pane">
+        <!-- Draw Selector & External Source Header -->
+        <article class="bento-card draw-detail-header">
+          <div class="card-top-row">
+            <div>
+              <h2 class="bento-title" id="extDrawTitle">ผลสลากกินแบ่งรัฐบาลครบทุกรางวัล</h2>
+              <p class="muted-caption" id="extDrawSource">กำลังดึงข้อมูลจากแหล่งภายนอก...</p>
+            </div>
+            <div class="ext-links-row" id="extOfficialLinks"></div>
+          </div>
+
+          <div class="ext-controls-row">
+            <div class="ext-nav-group">
+              <button type="button" class="pill-btn-sm" id="btnExtPrevDraw" title="งวดก่อนหน้า">
+                <svg class="ic ic-xs"><use href="#ic-arrow-l" /></svg>
+                <span>งวดก่อน</span>
+              </button>
+              <select id="extDrawSelect" class="pill-select ext-date-select" aria-label="เลือกงวดรางวัล"></select>
+              <button type="button" class="pill-btn-sm" id="btnExtNextDraw" title="งวดถัดไป">
+                <span>งวดถัดไป</span>
+                <svg class="ic ic-xs"><use href="#ic-arrow-r" /></svg>
+              </button>
+            </div>
+
+            <form id="ticketCheckForm" class="ticket-check-form">
+              <input id="ticketCheckInput" type="text" inputmode="numeric" maxlength="6" class="input input-compact mono" placeholder="กรอกเลขสลาก 6 หลัก..." />
+              <button type="submit" class="pill-btn-dark-sm">
+                <svg class="ic ic-xs"><use href="#ic-search" /></svg>
+                <span>ตรวจรางวัล</span>
+              </button>
+            </form>
+          </div>
+
+          <div id="ticketCheckResult" class="ticket-result hidden"></div>
+        </article>
+
+        <!-- Full Prize Tiers Display -->
+        <div id="extDrawBody" class="ext-prizes-stack">
+          <div class="bento-card empty-placeholder">กำลังดึงผลรางวัลครบทุกรางวัลจากแหล่งภายนอก...</div>
+        </div>
+      </div>
+
       <div id="paneArchive" class="sub-pane">
         <div class="bento-card">
           <div class="card-top-row history-head">
@@ -862,6 +908,7 @@
                   <th>3 บน</th>
                   <th>หน้า 3 ตัว</th>
                   <th>ท้าย 3 ตัว</th>
+                  <th>รายละเอียด</th>
                 </tr>
               </thead>
               <tbody id="historyTableBody"></tbody>
