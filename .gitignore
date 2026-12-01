@@ -1,0 +1,13 @@
+# Local SQLite database & WAL files (auto-synced from GLO API on first run)
+database/*.sqlite
+database/*.sqlite-shm
+database/*.sqlite-wal
+database/sync_state.json
+
+# OS / Editor / Temp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+.env
