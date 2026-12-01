@@ -1,0 +1,38 @@
+name: Auto-Sync Thai Lottery Official Results
+
+on:
+  schedule:
+    # Run on Thai lottery draw days (1st, 2nd, 16th, 17th, 30th) at 16:30 & 18:00 ICT (09:30 & 11:00 UTC)
+    - cron: '30 9 1,2,16,17,30 * *'
+    - cron: '0 11 1,2,16,17,30 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch latest official GLO draw into data/draws.json
+        run: node scripts/sync-data.mjs
+
+      - name: Commit and push updated results if changed
+        run: |
+          if [[ -n "$(git status --porcelain data/draws.json)" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/draws.json
+            git commit -m "chore(data): auto-sync official GLO lottery results"
+            git push
+          else
+            echo "No new lottery draws to commit."
+          fi

@@ -1,5 +1,7 @@
 # LottoTH — Thai Lottery Analytics & Randomizer (5–10–20 Years)
 
+**Live Demo (GitHub Pages):** https://zenitharch.github.io/thai-lottery/
+
 เว็บแอปวิเคราะห์สถิติสลากกินแบ่งรัฐบาลไทยย้อนหลัง **5 / 10 / 20 ปี (ข้อมูลจริง)** พร้อมระบบสุ่มตัวเลข **9 สูตร + ตัวกรองขั้นสูง** และโมดูล **เจาะสถิติงวดที่จะถึง (15 วันก่อนออก)** รองรับ Responsive ทุกอุปกรณ์ (Desktop, Tablet, Mobile)
 
 ## ฟีเจอร์หลัก

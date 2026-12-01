@@ -163,6 +163,53 @@
 
   const $ = (id) => document.getElementById(id);
 
+  const IS_STATIC_HOST =
+    window.location.hostname.endsWith('.github.io') ||
+    window.location.protocol === 'file:' ||
+    window.location.pathname.endsWith('.html');
+
+  async function requestApi(kind, payload = {}) {
+    if (IS_STATIC_HOST && window.LotteryEngine) {
+      if (kind === 'stats') return window.LotteryEngine.getStatsPayload(payload);
+      if (kind === 'upcoming') return window.LotteryEngine.getUpcomingPayload(payload);
+      if (kind === 'random') return window.LotteryEngine.getRandomPayload(payload);
+      if (kind === 'draws') return window.LotteryEngine.getDrawsPayload(payload);
+      if (kind === 'sync') return window.LotteryEngine.refreshStaticData();
+    }
+
+    try {
+      let res;
+      if (kind === 'stats' || kind === 'upcoming' || kind === 'draws') {
+        const qs = new URLSearchParams(
+          Object.entries(payload).reduce((acc, [k, v]) => {
+            if (v !== '' && v !== null && v !== undefined) acc[k] = String(v);
+            return acc;
+          }, {})
+        );
+        res = await fetch(`api/${kind}.php?${qs.toString()}`);
+      } else {
+        res = await fetch(`api/${kind}.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) throw new Error('Non-JSON response');
+      return await res.json();
+    } catch (err) {
+      if (window.LotteryEngine) {
+        if (kind === 'stats') return window.LotteryEngine.getStatsPayload(payload);
+        if (kind === 'upcoming') return window.LotteryEngine.getUpcomingPayload(payload);
+        if (kind === 'random') return window.LotteryEngine.getRandomPayload(payload);
+        if (kind === 'draws') return window.LotteryEngine.getDrawsPayload(payload);
+        if (kind === 'sync') return window.LotteryEngine.refreshStaticData();
+      }
+      throw err;
+    }
+  }
+
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -303,17 +350,9 @@
   // ==================== LOAD REAL STATS & DASHBOARD ====================
   async function loadStats() {
     const { digits, prize_type, years, mode } = state.stats;
-    const params = new URLSearchParams({
-      digits: String(digits),
-      prize_type,
-      years: String(years),
-      mode,
-      limit: '25',
-    });
 
     try {
-      const res = await fetch(`api/stats.php?${params.toString()}`);
-      const json = await res.json();
+      const json = await requestApi('stats', { digits, prize_type, years, mode, limit: 25 });
       if (!json.ok) throw new Error(json.error || 'โหลดข้อมูลสถิติไม่สำเร็จ');
 
       state.stats.lastData = json.stats;
@@ -520,19 +559,14 @@
     dial.classList.add('rolling');
 
     try {
-      const res = await fetch('api/random.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          digits: state.stats.digits,
-          prize_type: state.stats.prize_type,
-          years: state.stats.years,
-          mode: 'consistent_5_10_20',
-          count: 1,
-          exclude_recent_draws: 1,
-        }),
+      const json = await requestApi('random', {
+        digits: state.stats.digits,
+        prize_type: state.stats.prize_type,
+        years: state.stats.years,
+        mode: 'consistent_5_10_20',
+        count: 1,
+        exclude_recent_draws: 1,
       });
-      const json = await res.json();
       if (json.ok && json.result.numbers.length) {
         const pick = json.result.numbers[0];
         state.quickRandomNum = pick.number;
@@ -549,18 +583,14 @@
   // ==================== UPCOMING 15-DAY PRE-DRAW ANALYTICS ====================
   async function loadUpcoming() {
     const { digits, prize_type, years } = state.stats;
-    const params = new URLSearchParams({
-      digits: String(digits),
-      prize_type,
-      years: String(years),
-    });
-    if (state.upcoming.target_date) {
-      params.set('target_date', state.upcoming.target_date);
-    }
 
     try {
-      const res = await fetch(`api/upcoming.php?${params.toString()}`);
-      const json = await res.json();
+      const json = await requestApi('upcoming', {
+        digits,
+        prize_type,
+        years,
+        target_date: state.upcoming.target_date || '',
+      });
       if (!json.ok) throw new Error(json.error || 'โหลดข้อมูลวิเคราะห์งวดที่จะถึงไม่สำเร็จ');
 
       state.upcoming.lastData = json.upcoming;
@@ -894,12 +924,7 @@
     };
 
     try {
-      const res = await fetch('api/random.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
+      const json = await requestApi('random', payload);
       if (!json.ok) throw new Error(json.error || 'สุ่มตัวเลขไม่สำเร็จ');
 
       const { meta, numbers } = json.result;
@@ -992,16 +1017,14 @@
   // ==================== HISTORICAL DRAWS ====================
   async function loadHistory(page = 1) {
     state.history.page = page;
-    const params = new URLSearchParams({
-      page: String(page),
-      per_page: '15',
-      year: state.history.year,
-      search: state.history.search,
-    });
 
     try {
-      const res = await fetch(`api/draws.php?${params.toString()}`);
-      const json = await res.json();
+      const json = await requestApi('draws', {
+        page,
+        per_page: 15,
+        year: state.history.year,
+        search: state.history.search,
+      });
       if (!json.ok) throw new Error(json.error);
 
       if (!state.history.yearsLoaded && Array.isArray(json.available_years)) {
@@ -1053,12 +1076,7 @@
     text.textContent = 'กำลังอัปเดต...';
 
     try {
-      const res = await fetch('api/sync.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'latest', force }),
-      });
-      const json = await res.json();
+      const json = await requestApi('sync', { mode: 'latest', force });
       if (!json.ok) throw new Error(json.error || 'อัปเดตไม่สำเร็จ');
 
       state.history.yearsLoaded = false;
